@@ -18,7 +18,7 @@ setup and measurement with a single command:
 ## Dataset
 
 Download the dataset and its SHA-256 checksum from
-[Release v0.1.0](https://github.com/HephaEVM/Hepha-prototype/releases/tag/v0.1.0).
+[Release v0.1.1](https://github.com/HephaEVM/Hepha-prototype/releases/tag/v0.1.1).
 It contains **1,000 Ethereum mainnet blocks (23,400,001–23,401,000)** with
 **226,031 transactions** and the state required for replay. Extract it outside
 the repository and pass its directory with `--data`.

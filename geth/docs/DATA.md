@@ -20,14 +20,14 @@ to support unrelated transactions or later blocks. The chain and state stores
 are opened read-only; replay writes go to a separate in-memory overlay.
 
 The database is **not included in the Git source tree**. Download the
-[dataset archive](https://github.com/HephaEVM/Hepha-prototype/releases/download/v0.1.0/hepha-mainnet-23400001-23401000.tar.gz)
+[dataset archive](https://github.com/HephaEVM/Hepha-prototype/releases/download/v0.1.1/hepha-mainnet-23400001-23401000.tar.gz)
 and its
-[SHA-256 checksum](https://github.com/HephaEVM/Hepha-prototype/releases/download/v0.1.0/hepha-mainnet-23400001-23401000.tar.gz.sha256)
-from Release v0.1.0 (approximately 740 MiB compressed). From a directory outside
+[SHA-256 checksum](https://github.com/HephaEVM/Hepha-prototype/releases/download/v0.1.1/hepha-mainnet-23400001-23401000.tar.gz.sha256)
+from Release v0.1.1 (approximately 740 MiB compressed). From a directory outside
 the repository:
 
 ```sh
-base=https://github.com/HephaEVM/Hepha-prototype/releases/download/v0.1.0
+base=https://github.com/HephaEVM/Hepha-prototype/releases/download/v0.1.1
 file=hepha-mainnet-23400001-23401000.tar.gz
 curl -fL --retry 3 -O "$base/$file"
 curl -fL --retry 3 -O "$base/$file.sha256"
