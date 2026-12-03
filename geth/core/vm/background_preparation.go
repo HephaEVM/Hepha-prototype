@@ -24,6 +24,7 @@ type BackgroundPreparation struct {
 	deliveryHints                                    [256]atomic.Pointer[deliveryHint]
 	synchronous                                      bool
 	budgetCredit                                     time.Duration
+	compilerBatchWait                                boundaryBatchWait
 	readyPresence                                    [64]atomic.Uint64
 	hotsetPicks                                      uint64 // worker only, one secondary slice per four choices
 	hotsetStage                                      [3]uint64

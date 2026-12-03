@@ -7,6 +7,7 @@ import (
 	"os"
 	"path/filepath"
 	"runtime"
+	"runtime/pprof"
 	"strconv"
 	"time"
 )
@@ -16,6 +17,20 @@ import (
 func runPaperWarmCases(out string, enc *json.Encoder, rounds int) error {
 	if len(libraryCases) == 0 {
 		return fmt.Errorf("no paper cases")
+	}
+	// Optional retained-state profile, taken outside preparation and timing.
+	// Capture-only diagnostics do not emit a warm-validation record.
+	if path := os.Getenv("PAPER_CAPTURE_HEAP"); path != "" {
+		runtime.GC()
+		f, err := os.Create(path)
+		if err != nil {
+			return err
+		}
+		err = pprof.WriteHeapProfile(f)
+		f.Close()
+		if err != nil || os.Getenv("PAPER_CAPTURE_ONLY") == "1" {
+			return err
+		}
 	}
 	n, err := strconv.Atoi(os.Getenv("HASH_ITERATIONS"))
 	if err != nil || n < 1 {
@@ -62,6 +77,32 @@ func runPaperWarmCases(out string, enc *json.Encoder, rounds int) error {
 
 	runtime.GC()
 	frozen := probeStamp()
+	// Profiles are optional diagnostics; never mix these runs with timing data.
+	profiled := false
+	if path := os.Getenv("PAPER_CPU_PROFILE"); path != "" {
+		f, err := os.Create(path)
+		if err != nil {
+			return err
+		}
+		defer f.Close()
+		if err := pprof.StartCPUProfile(f); err != nil {
+			return err
+		}
+		defer pprof.StopCPUProfile()
+		profiled = true
+	}
+	if path := os.Getenv("PAPER_HEAP_PROFILE"); path != "" {
+		f, err := os.Create(path)
+		if err != nil {
+			return err
+		}
+		err = pprof.WriteHeapProfile(f)
+		f.Close()
+		if err != nil {
+			return err
+		}
+		profiled = true
+	}
 
 	timed := time.Now()
 	for rep := 0; rep < rounds; rep++ {
@@ -82,6 +123,9 @@ func runPaperWarmCases(out string, enc *json.Encoder, rounds int) error {
 					return e
 				}
 				row.Order = order
+				if profiled {
+					row.Phase = "paper-profiled"
+				}
 				if err = enc.Encode(row); err != nil {
 					return err
 				}

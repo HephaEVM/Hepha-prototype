@@ -2,6 +2,16 @@
 from codegen import expr,word
 
 def emit_effect(emitter,name,x):
+    from fixed_memory_effects import transform
+    original = emit_effect_body(emitter,name,x)
+    fast = transform(name, original)
+    if fast == original:
+        return original
+    slow_name = name + "_memory_fallback"
+    slow = original.replace(emitter.signature(name), emitter.signature(slow_name), 1)
+    return slow + "\n" + fast.replace("ORIGINAL_EXECUTOR", slow_name)
+
+def emit_effect_body(emitter,name,x):
     nodes=x['nodes'];actions=x['actions'];used={i for _,i in x['writes']}
     def live_stack(stack):
         return [(i,j) for i,j in enumerate(stack) if i>=32-x['inputs'] and not (i<32 and i==j)]

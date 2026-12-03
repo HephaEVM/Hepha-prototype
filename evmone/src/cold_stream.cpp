@@ -8,6 +8,8 @@
 #include <stdexcept>
 #include <unordered_map>
 #include <cstring>
+#include <cstdlib>
+#include "witness_decode.hpp"
 using json=nlohmann::json;
 using namespace evmc;
 using namespace evmone::state;
@@ -18,7 +20,8 @@ extern "C" void icde_cache_execute(void*,evmc_vm*,void*,const evmc_host_interfac
 extern "C" void* icde_cache_upgrade(void*,void*);
 extern "C" void icde_regions_diagnostic(void*,int);
 extern "C" void icde_regions_counters(void*,uint64_t*);
-static bytes decode(std::string s) {if(s.starts_with("0x"))s.erase(0,2);if(s.size()%2)s="0"+s;bytes b;for(size_t i=0;i<s.size();i+=2)b.push_back(static_cast<uint8_t>(std::stoul(s.substr(i,2),nullptr,16)));return b;}
+extern "C" void icde_regions_dispatch_counts(void*,uint64_t*);
+static bytes decode(const std::string& s) {return hepha::witness::decode(s);}
 template<typename T> static T word(const std::string& s){T x{};auto b=decode(s);if(b.size()>sizeof(x))throw std::runtime_error("oversized word");std::memcpy(reinterpret_cast<uint8_t*>(&x)+sizeof(x)-b.size(),b.data(),b.size());return x;}
 static intx::uint256 number(const std::string& s){return intx::be::load<intx::uint256>(word<bytes32>(s));}
 static std::string hexbytes(bytes_view b){return evmc::hex(b);}
@@ -35,6 +38,7 @@ struct View:StateView,BlockHashes {
 struct CachedVM:evmc_vm {
  evmc::VM engine{evmc_create_evmone()};void* cache;std::unordered_map<std::string,void*> content;std::unordered_map<const uint8_t*,std::pair<size_t,void*>> pointers;
  bool strict=false;uint64_t misses=0;int64_t root_ns=0;
+ const bool fresh_vm=std::getenv("HEPHA_FRESH_VM") && std::string_view(std::getenv("HEPHA_FRESH_VM"))=="1";
  void* region_cache=nullptr;std::vector<void*> pending;size_t next_pending=0;uint64_t binding_ns=0;
  explicit CachedVM(int mode):evmc_vm{EVMC_ABI_VERSION},cache(icde_cache_create(mode==10||mode==11?10:0)){
   if(mode==6||mode==11||mode==12)region_cache=icde_cache_create(mode);
@@ -108,6 +112,7 @@ struct StreamFrame {
   cache.pointers.clear();
   // Register only plans already observed, never analyze future code here.
   for(auto [ptr,n]:code_views){auto it=cache.content.find(std::string(reinterpret_cast<const char*>(ptr),n));if(it!=cache.content.end())cache.pointers[ptr]={n,it->second};}
+  if(cache.fresh_vm)cache.engine=evmc::VM{evmc_create_evmone()};
   cache.root_ns=0;
   result=vm.execute(*host,EVMC_PRAGUE,message,code.data(),code.size());ns=cache.root_ns;
  }
@@ -150,6 +155,7 @@ int main(int argc,char**argv){try{
   f.erase("new_codes");rows.push_back(std::move(f));
  }
  flush();
- std::cerr<<json{{"complete",true},{"transactions",transactions},{"frames",frames},{"lat_ns",total},{"binding_ns",cache->binding_ns},{"bindings",cache->next_pending},{"queued",cache->pending.size()},{"startup_ns",startup_ns},{"analyses",cache->misses},{"fixture_batching","one block; no JSON decoding or validation between timed roots"}}.dump()<<std::endl;
+ uint64_t counts[8]{};icde_regions_dispatch_counts(cache->cache,counts);
+ std::cerr<<json{{"complete",true},{"transactions",transactions},{"frames",frames},{"lat_ns",total},{"binding_ns",cache->binding_ns},{"bindings",cache->next_pending},{"queued",cache->pending.size()},{"startup_ns",startup_ns},{"analyses",cache->misses},{"dispatch_counts",{{"plans",counts[0]},{"optimized_plans",counts[1]},{"regions",counts[2]},{"direct_plans",counts[3]},{"compact_plans",counts[4]},{"entries",counts[5]},{"retired_entries",counts[6]},{"successor_regions",counts[7]}}},{"fixture_batching","one block; no JSON decoding or validation between timed roots"}}.dump()<<std::endl;
  return 0;
  }catch(const std::exception& e){std::cerr<<"native block stream failed: "<<e.what()<<std::endl;return 1;}}

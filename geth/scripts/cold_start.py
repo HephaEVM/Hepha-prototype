@@ -3,7 +3,7 @@
 import argparse
 import json
 from pathlib import Path
-from common import ROOT, ANCHOR, arguments, command, environment, run, sha256
+from common import ROOT, ANCHOR, arguments, command, environment, run, sha256, ResultOutput, finish_geth
 
 p = argparse.ArgumentParser(description=__doc__)
 arguments(p)
@@ -13,9 +13,18 @@ p.add_argument("--repeats", type=int, default=1, help="independent complete repl
 p.add_argument("--window-ms", type=int, help="per-block preparation credit: stream 10, fixed 1000")
 p.add_argument("--targets", type=Path, default=ROOT / "workloads/fixed-calls.json")
 p.add_argument("--preload-blocks", type=int, help="native data preload; at least the measured range")
+p.add_argument("--discard-preload-writes", action="store_true",
+               help="discard disposable preload writes before stream replay; immutable read caches remain warm")
+p.add_argument("--hepha-first", action="store_true", help="reverse the initial arm order for an independent confirmation")
+p.add_argument("--compiler-min-batch", type=int, default=1,
+               help="coalesce this many admitted executors, waiting at most three credit-positive windows (1 disables)")
 a = p.parse_args()
 if not 1 <= a.blocks <= 1000 or min(a.repeats, a.procs) < 1:
     p.error("blocks must be in [1,1000]; repeats and procs must be positive")
+if not 1 <= a.compiler_min_batch <= 32:
+    p.error("compiler-min-batch must be in [1,32]")
+if a.kind != "stream" and a.compiler_min_batch != 1:
+    p.error("compiler-min-batch is a stream-only scheduling experiment")
 window = a.window_ms if a.window_ms is not None else (10 if a.kind == "stream" else 1000)
 if not 1 <= window <= 10000:
     p.error("window-ms must be in [1,10000]")
@@ -27,14 +36,20 @@ if targets and (min(r["block"] for r in targets) < ANCHOR or
                 max(r["block"] for r in targets) >= ANCHOR + preload):
     p.error("fixed targets must be inside the native preload range")
 policy = json.loads((ROOT / "config/preparation.json").read_text())
+if a.discard_preload_writes and a.kind != "stream":
+    p.error("discard-preload-writes is only valid for stream replay")
+output = ResultOutput(a.out, a.keep_details)
 for repeat in range(a.repeats):
     methods = ["vanilla", "hepha"] if a.kind == "stream" else ["hepha"]
-    if repeat % 2:
+    if bool(repeat % 2) != a.hepha_first:
         methods.reverse()
     for method in methods:
-        out = a.out.resolve() / f"repeat-{repeat}" / method
+        out = output.work / f"repeat-{repeat}" / method
+        print(f"geth cold {a.kind}: repeat {repeat + 1}/{a.repeats}, {method}", flush=True)
         env = environment(out / "compiled", a.procs, a.memory)
         active = method == "hepha"
+        if a.discard_preload_writes:
+            env["BENCHMARK_DISCARD_PRELOAD_WRITES"] = "1"
         on = "1" if active else "0"
         env.update(
             PAPER_STREAM="1", PAPER_NO_PROBES="1" if a.kind == "stream" else "0",
@@ -61,6 +76,7 @@ for repeat in range(a.repeats):
         if active:
             env.update({"COLD_TRADE_" + k: str(v) for k, v in policy.items()})
             env["COLD_TRADE_WINDOW_US"] = str(window * 1000)
+            env["COLD_TRADE_COMPILER_MIN_BATCH"] = str(a.compiler_min_batch)
         if a.kind == "stream" and active:
             env["BENCHMARK_STREAM_REGIONS"] = "1"
         if a.kind == "fixed":
@@ -69,9 +85,11 @@ for repeat in range(a.repeats):
             "-benchmark-modes", "sync" if active else "baseline",
             "-benchmark-repeats", "1", "-benchmark-procs", str(a.procs),
             "-benchmark-loop-timing=true"]
-        run(cmd, env, out, a.data, a.dry_run, a.timeout_hours,
+        run(cmd, env, out, a.data, a.dry_run, a.timeout_hours, quiet=True,
             experiment="cold-" + a.kind, method=method, repeat=repeat, blocks=a.blocks,
             preloadBlocks=preload, windowMS=window if active else 0,
+            compilerMinBatch=a.compiler_min_batch if active else None,
             targetsSHA256=sha256(a.targets) if targets else None,
             scope="Chronological replay with empty online plans. Native preload warms state only. "
                   "Fixed probes use frozen ready-plan snapshots and cannot train the preparer.")
+finish_geth(output, ROOT, "cold-" + a.kind, a.targets, a.dry_run)

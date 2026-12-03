@@ -229,6 +229,7 @@ func benchmark(db ethdb.Database, chainPath, snapshotPath string, start, end uin
 		defer func() { core.ExperimentRegionHistoricalHashObserver = nil }()
 	}
 	if os.Getenv("PAPER_STREAM") == "1" {
+		initialWrites := overlay.Database.Len()
 		preloadEnd := end
 		if raw := os.Getenv("BENCHMARK_PRELOAD_END"); raw != "" {
 			value, parseErr := strconv.ParseUint(raw, 10, 64)
@@ -289,6 +290,10 @@ func benchmark(db ethdb.Database, chainPath, snapshotPath string, start, end uin
 		}
 		manifest["dataPreloadSeconds"] = time.Since(started).Seconds()
 		manifest["dataPreloadBeforeWorkers"] = true
+		if study == nil && initialWrites == 0 && os.Getenv("BENCHMARK_DISCARD_PRELOAD_WRITES") == "1" {
+			manifest["discardedPreloadWrites"] = overlay.discardPreloadWrites()
+			manifest["retainedImmutableReadCache"] = true
+		}
 		if os.Getenv("BENCHMARK_PRELOAD_GC") == "1" {
 			// Discard preload garbage before any preparer exists. This is a
 			// symmetric benchmark startup boundary, not a timed-loop exemption:

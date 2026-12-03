@@ -401,6 +401,8 @@ inline void clz(StackTop stack) noexcept
     stack.top() = clz(stack.top());
 }
 
+// Hepha optional EVM-only digest reuse; gas and memory checks below are unchanged.
+extern "C" ethash_hash256 hepha_evm_word_hash(const uint8_t*, size_t) noexcept;
 inline Result keccak256(StackTop stack, int64_t gas_left, ExecutionState& state) noexcept
 {
     const auto& index = stack.pop();
@@ -417,7 +419,7 @@ inline Result keccak256(StackTop stack, int64_t gas_left, ExecutionState& state)
         return {EVMC_OUT_OF_GAS, gas_left};
 
     auto data = s != 0 ? &state.memory[i] : nullptr;
-    size = intx::be::load<uint256>(ethash::keccak256(data, s));
+    size = intx::be::load<uint256>(hepha_evm_word_hash(data, s));
     return {EVMC_SUCCESS, gas_left};
 }
 

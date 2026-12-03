@@ -1,34 +1,53 @@
-# Hepha for Geth
+# Hepha for geth
 
-Verified EVM regions execute directly in Go, with original gas and interpreter
-fallback. Based on go-ethereum v1.16.5; this is an execution research artifact.
+The Go implementation of Hepha integrates semantic region fusion into
+**geth v1.16.5**, preserving EVM semantics, original gas accounting, and fallback
+to native execution.
 
-**Requirements:** Go 1.24.0, Python 3.11+, and a C compiler (Linux or macOS).
-The reference runs use four Go threads and a 32 GiB Go soft memory limit.
+## Requirements
+
+- Linux or macOS
+- Go 1.24.0, Python 3.11+, and a C compiler
+- The [replay dataset](docs/DATA.md) for historical workloads
+
+## Build
+
+Run from this directory:
 
 ```sh
 python3 scripts/build.py --test
 python3 scripts/smoke.py
+```
 
-# Fully prepared historical calls.
-python3 scripts/fixed_calls.py --data /path/to/mainnet-23400001-23401000 --out results/fixed
-python3 scripts/summarize.py results/fixed --output results/fixed/summary.json
+## Run
 
-# Chronological replay from empty plan caches.
+```sh
+# Fixed calls, with preparation completed before measurement.
+python3 scripts/fixed_calls.py \
+  --data /path/to/mainnet-23400001-23401000 --out results/fixed
+
+# Transaction stream with incremental preparation.
 python3 scripts/cold_start.py --kind stream --blocks 1000 --repeats 3 \
   --data /path/to/mainnet-23400001-23401000 --out results/stream
-python3 scripts/summarize.py results/stream --output results/stream/summary.json
 
-# Probe the same calls at cold-to-warm checkpoints.
+# Fixed calls at successive preparation checkpoints.
 python3 scripts/cold_start.py --kind fixed --blocks 1000 \
   --data /path/to/mainnet-23400001-23401000 --out results/cold-fixed
 ```
 
-Use a new output directory per experiment. For a quick check, replay one block.
-Scripts write fresh measurements and validation records. Both methods use original deployed bytecode.
-- [Dataset and checksums](docs/DATA.md)
-- [Measurement details](docs/EXPERIMENTS.md)
-- [Validation](docs/VALIDATION.md)
-- Core implementation: `core/vm/`; offline miner: `template_miner/`.
+Use `--blocks 1` for a short stream check. Each run requires a new output
+directory. Run a script with `--help` to see its available options.
 
-Upstream license notices are retained in `COPYING`, `COPYING.LESSER`, and `NOTICE`.
+## Results
+
+Successful runs produce **`raw.jsonl`** and **`summary.json`**. The summary
+reports Top20, Non-Top20, and overall latency reductions automatically.
+Add `--keep-details` to retain logs and intermediate files in `details/`.
+Failed runs retain `.work/` for diagnosis.
+
+See [measurement details](docs/EXPERIMENTS.md) and
+[correctness checks](docs/VALIDATION.md). The runtime is in `core/vm/`, and the
+offline bytecode analyzer is in `template_miner/`.
+
+Upstream license notices are retained in [COPYING](COPYING),
+[COPYING.LESSER](COPYING.LESSER), and [NOTICE](NOTICE).

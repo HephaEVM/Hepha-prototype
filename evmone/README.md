@@ -1,38 +1,50 @@
 # Hepha for evmone
 
-Native C++ execution of verified semantic regions, based on **evmone v0.25.0**.
-The offline exporter shares Geth's analyzer; timed execution uses the native
-C++ state host without Go callbacks. Original gas, outputs and state effects
-are checked against reference witnesses.
+The C++ implementation of Hepha integrates semantic region fusion into
+**evmone v0.25.0**. It shares the offline bytecode analyzer with the geth
+implementation and executes fused regions directly in C++, preserving original
+gas accounting and execution results.
 
-**Requirements:** Python 3.11+, Go 1.24.0, Clang with C++20, and Perl. Linux and
-macOS are supported. Pinned upstream sources are included in `vendor/`.
+## Requirements
 
-Run from this directory, using a new output directory for each experiment:
+- Linux or macOS
+- Python 3.11+, Go 1.24.0, Clang with C++20, and Perl
+- The [replay dataset](../geth/docs/DATA.md) for historical workloads
+
+Pinned dependency sources are included in `vendor/`.
+
+## Run
+
+Run from this directory. A single command prepares the inputs and runtime,
+executes the workload, and summarizes the results:
 
 ```sh
-# Capture the frozen historical calls, then export and compile the Full regions.
-python3 scripts/capture.py --kind fixed --data /path/to/mainnet-23400001-23401000 --out work/fixed
-python3 scripts/export.py --fixtures work/fixed/fixtures --out work/analysis
-python3 scripts/build.py --analysis work/analysis/analysis.json
+# Fixed calls.
+python3 scripts/run.py --kind fixed \
+  --data /path/to/mainnet-23400001-23401000 --out results/fixed
 
-# Paired, fully prepared Vanilla and Hepha calls.
-python3 scripts/fixed_calls.py --fixtures work/fixed/fixtures --out results/fixed
-
-# Original-order stream with empty online binding caches.
-python3 scripts/capture.py --kind stream --blocks 1000 \
-  --data /path/to/mainnet-23400001-23401000 --out work/stream
-python3 scripts/cold_start.py --witnesses work/stream/stream.jsonl.gz --out results/stream
+# Transaction stream.
+python3 scripts/run.py --kind stream --blocks 1000 --repeats 3 \
+  --data /path/to/mainnet-23400001-23401000 --out results/stream
 ```
 
-For a quick check, pass a one-call `--targets` file to capture and fixed-call
-measurement, and use `--blocks 1` for stream capture. The scripts produce fresh
-measurements; no paper figures or previous timing results are included.
+Preparation files are reused under `work/`. Use `--work /path/to/work` to store
+them elsewhere, and a new `--out` directory for each measurement run. Add
+`--test` to run correctness checks during setup. Available options are listed
+by `python3 scripts/run.py --help`.
 
-Cold binding publishes plans for previously observed code between blocks. It is
-not an online C++ compilation benchmark. Both arms reuse a VM. State witnesses
-are restored outside root-execution timing. See [measurement details](docs/EXPERIMENTS.md).
+Use `--targets` for a smaller fixed-call selection and `--blocks` for a shorter
+stream. The target selection also supplies the inputs used during setup.
 
-Core implementation: `src/`; C++ generation: `codegen/`; offline Go adapters:
-`analysis/`. The regular `geth/` build is unchanged by these optional adapters.
-Dependency licenses are retained under `vendor/`; see [NOTICE](NOTICE).
+## Results
+
+Successful measurement runs produce **`raw.jsonl`** and **`summary.json`**.
+The summary reports Top20, Non-Top20, and overall latency reductions
+automatically. Add `--keep-details` to retain diagnostic files in `details/`.
+Failed runs retain `.work/` for diagnosis. Reusable setup files are stored
+separately from measurement results.
+
+See [measurement details](docs/EXPERIMENTS.md). The runtime is in `src/`, executor
+generation is in `codegen/`, and offline analysis adapters are in `analysis/`.
+
+Dependency licenses are retained under `vendor/`. See [NOTICE](NOTICE).

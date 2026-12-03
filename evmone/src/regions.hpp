@@ -28,6 +28,7 @@ struct Plan {
  bool observe=false,diagnostic=false;mutable Counters stats;
  uint8_t stream=0;
  bool adaptive=false;mutable std::vector<uint8_t> rejected;
+ std::vector<Native> direct;uint8_t dispatch_mode=0;
 };
 // Interpreter registers must never escape by reference into the slow helper.
 RegionResult run_region(const Region&,const Plan&,ExecutionState&,uint256* bottom,uint256* end,int64_t gas) noexcept;

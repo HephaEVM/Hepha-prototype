@@ -283,7 +283,12 @@ func hashAblation(db ethdb.Database, snapshot string, start, end uint64, out str
 						problem = fmt.Errorf("non-CALL target")
 						return
 					}
-					fixture = &componentCall{pre: st.Copy(), from: from, to: to, input: bytes.Clone(input), value: new(big.Int).Set(value), gas: gas, codes: map[string]bool{}, executed: map[common.Address]bool{}}
+					captured, err := st.CopyWithIndependentReader()
+					if err != nil {
+						problem = fmt.Errorf("copy fixed-call reader: %w", err)
+						return
+					}
+					fixture = &componentCall{pre: captured, from: from, to: to, input: bytes.Clone(input), value: new(big.Int).Set(value), gas: gas, codes: map[string]bool{}, executed: map[common.Address]bool{}}
 				}
 				if active && fixture != nil {
 					fixture.executed[to] = true
@@ -367,6 +372,14 @@ func hashAblation(db ethdb.Database, snapshot string, start, end uint64, out str
 	if err = writeJSON(filepath.Join(out, "block-validation.json"), blockChecks); err != nil {
 		return err
 	}
+	// The replay read set includes all 226k transactions, whereas only the
+	// frozen selected calls are measured. Preserve all underlying state and
+	// repopulate these read caches during the existing paired warmup instead.
+	overlay.reads.releaseReconstructionCache()
+	chain.reads.releaseReconstructionCache()
+	manifest["independentFixtureReaders"] = true
+	manifest["reconstructionReadCacheReleasedBeforeWarmup"] = true
+	runtime.GC()
 	if err = runLibraryCases(out, enc, rounds); err != nil {
 		return err
 	}
@@ -426,8 +439,16 @@ func hashRunTarget(block *types.Block, headers core.ChainContext, _ *state.State
 		fixture *componentCall
 	}
 	runners := make([]runner, len(arms))
-	sharedState := fixture.pre.Copy()
-	checkedState := checked.pre.Copy()
+	// The captured pre-state is already an independent StateDB copy. Transfer
+	// it to the paired runners, which revert every call to the same snapshot.
+	// Keeping another full copy per target doubles the retained corpus state.
+	sharedState := fixture.pre
+	checkedState := sharedState
+	if checked != fixture {
+		checkedState = checked.pre
+	}
+	fixture.pre = nil
+	checked.pre = nil
 	same := map[string]runner{}
 	for i, a := range arms {
 		group := strings.TrimSuffix(a.name, "-aa")

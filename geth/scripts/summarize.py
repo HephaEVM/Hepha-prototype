@@ -6,6 +6,7 @@ import csv
 import json
 from pathlib import Path
 import statistics
+import sys
 from common import ROOT, ANCHOR
 
 
@@ -36,6 +37,15 @@ p.add_argument("--targets", type=Path, default=ROOT / "workloads/fixed-calls.jso
 p.add_argument("--top20", type=Path, default=ROOT / "workloads/top20.json")
 p.add_argument("--output", type=Path, help="optional summary JSON path")
 a = p.parse_args()
+if (a.result / "raw.jsonl").exists() and (a.result / "summary.json").exists():
+    if any(x == flag or x.startswith(flag + "=") for x in sys.argv[1:] for flag in ("--targets", "--top20")):
+        p.error("compact results already record their cohorts; reclassify the retained details/ directory")
+    text = (a.result / "summary.json").read_text()
+    if a.output:
+        a.output.write_text(text)
+    else:
+        print(text, end="")
+    raise SystemExit(0)
 targets = {r["hash"].lower(): r for r in json.loads(a.targets.read_text())}
 top = set(x.lower() for x in json.loads(a.top20.read_text()))
 

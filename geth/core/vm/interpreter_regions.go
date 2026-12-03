@@ -128,7 +128,7 @@ func (evm *EVM) runPreparedRegions(contract *Contract, input []byte, readOnly bo
 		}()
 	}
 
-	useSpan := evm.Config.StreamRegions != nil && jumpTable == stackSpanRules && evm.Config.Tracer == nil && len(evm.Config.ExtraEips) == 0
+	useSpan := jumpTable == stackSpanRules && evm.Config.Tracer == nil && len(evm.Config.ExtraEips) == 0
 	for {
 		// Get the operation from the jump table and validate the stack to ensure there are
 		// enough stack items available to perform the operation.

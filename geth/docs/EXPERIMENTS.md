@@ -33,7 +33,7 @@ The baseline uses the independent native interpreter in
 - **Python 3.11+**; the experiment scripts use only the standard library.
 - Internet access for the first Go dependency download.
 - Historical replay additionally needs the external dataset described in
-  [docs/DATA.md](docs/DATA.md).
+  [DATA.md](DATA.md).
 
 The reference configuration uses four Go execution threads, a **32 GiB Go soft
 memory limit**, and `GOGC=300`. The soft limit is not a hard process-memory cap.
@@ -43,7 +43,7 @@ reuse compiled caches across builds or machines.
 
 ## Build and verify
 
-From the repository root:
+From the `geth/` directory:
 
 ```sh
 python3 scripts/build.py --test
@@ -70,8 +70,6 @@ pre-state captured during replay. Preparation converges before paired timing.
 python3 scripts/fixed_calls.py \
   --data /path/to/mainnet-23400001-23401000 \
   --out results/fixed --rounds 8 --iterations 32
-
-python3 scripts/summarize.py results/fixed --output results/fixed/summary.json
 ```
 
 Both methods execute the original deployed bytecode and restore identical inputs
@@ -94,26 +92,19 @@ preparation from disk-fetch variation; it does not represent cold storage.
 ```sh
 python3 scripts/cold_start.py --kind stream --blocks 1000 --repeats 3 \
   --data /path/to/mainnet-23400001-23401000 --out results/cold-stream
-
-python3 scripts/summarize.py results/cold-stream \
-  --output results/cold-stream/summary.json
 ```
 
 Each method runs in a separate process, preserves the original transaction order,
 and creates a new EVM for each transaction. Shared plan caches persist across
-transactions. Complete replay order alternates between repetitions. Hepha receives
-a default **10 ms preparation credit per block**, recorded separately from EVM
-execution time. `--window-ms` changes this credit. The stream also enables the
-retained direct-region dispatch path used by the reference stream configuration.
+transactions. Complete replay order alternates between repetitions. Hepha
+publishes ready plans incrementally during replay. Runtime settings and
+preparation measurements are retained in the raw output.
 
 ### Fixed calls during cold-to-warm preparation
 
 ```sh
 python3 scripts/cold_start.py --kind fixed --blocks 1000 \
   --data /path/to/mainnet-23400001-23401000 --out results/cold-fixed
-
-python3 scripts/summarize.py results/cold-fixed \
-  --output results/cold-fixed/summary.json
 ```
 
 This replays the chronological stream to train the preparer, saves immutable
@@ -122,11 +113,6 @@ checkpoint. The probes cannot train the online preparer. Checkpoints are at
 0–100 processed blocks in steps of 10, then in steps of 50 through 1,000, including
 the final block. Both methods use fresh EVM instances for these probes.
 
-The reference fixed-probe policy uses **1,000 ms preparation credit per block**.
-It differs from the 10 ms stream policy: fixed probes diagnose plan readiness,
-while stream timing includes foreground interference. Use the same `--window-ms`
-when comparing these preparation policies directly.
-
 For a quick replay check, use `--kind stream --blocks 1`. A short fixed-probe run
 still preloads all blocks needed to capture its selected calls. Use a smaller
 `--targets` file to avoid that cost. `--dry-run` records commands and settings
@@ -134,28 +120,42 @@ without starting replay. Existing output directories are never overwritten.
 
 ## Measurements and outputs
 
-Every run records its command, configuration, asset checksums, binary checksum,
-completion status, and logs. Principal files are:
+Each successful experiment produces two files:
 
-| Experiment | Raw measurements | Validation / preparation |
-| --- | --- | --- |
-| Warm fixed calls | `observations.jsonl` | `warm-validation.json`, `manifest.json` |
-| Continuous replay | `transaction-runs.csv`, `block-runs.csv` | `benchmark-manifest.json`, preparation/window records |
-| Cold fixed probes | `checkpoint-*/same-call-readiness.jsonl` | `readiness-protocol.json`, checkpoint metadata |
+| File | Contents |
+| --- | --- |
+| `raw.jsonl` | Original measurement records, commands, settings, checksums, validation and preparation records |
+| `summary.json` | Top20, Non-Top20 and overall latency totals and reductions; per-repeat results or fixed-call checkpoints |
 
-The primary metric, `lat`, measures top-level EVM instruction-loop elapsed time.
-Nested execution is included once. It includes dynamic gas calculation and
-memory/state access within that loop, but excludes top-level frame setup,
-transaction preprocessing, native data preload, and explicit preparation windows.
-It is **not end-to-end block latency**. Preparation and total process time are
-reported separately; include them when evaluating end-to-end cost.
+Each raw line has `kind`, `source` and `data`. `source` identifies the original
+file, including repeat, method and checkpoint where applicable. `data` preserves
+its original fields and values; CSV fields remain strings. This keeps transaction
+and block measurements available for further analysis without many separate files.
+Summary latency totals are in nanoseconds; reductions are percentages.
 
-The summarizer computes `100 × (1 − Hepha latency / Vanilla latency)` from latency
+Summaries are generated automatically after execution and validation. Add
+`--keep-details` to retain the original directory layout, logs, manifests and
+compiled plugins under `details/`. Otherwise these temporary files are removed
+after packaging. Failed runs retain `.work/` and report the error. Existing
+result directories and external datasets/builds are never cleaned up.
+
+Reported latency covers the EVM instruction loop, including nested execution
+once, dynamic gas calculation, and memory/state access. Data loading, transaction
+and frame setup, and preparation work recorded outside that timer are excluded.
+Preparation and total process time are reported separately from EVM latency.
+
+The summary computes `100 × (1 − Hepha latency / Vanilla latency)` from latency
 sums, using per-input medians for repeated fixed calls. It preserves each complete
-stream repetition and produces disjoint block-window summaries. It does not adjust
-measurements, select the fastest repetition, or synthesize missing samples. Zero
-baseline time has no defined reduction percentage. Hardware and run configuration
-can materially change the measured improvement.
+stream repetition and pools latency totals across repetitions for the overall
+result. Cold fixed-call summaries include every checkpoint; their top-level
+groups report the final checkpoint. Measurements are not adjusted, the fastest
+repetition is not selected, and missing samples are not synthesized. Zero baseline
+time has no defined reduction percentage. Hardware and run configuration can
+materially change the measured improvement.
+
+`scripts/summarize.py` still supports the original layout. Run it on a retained
+`details/` directory to obtain disjoint stream-window summaries or reclassify
+cohorts. On a compact result directory, it displays the existing automatic summary.
 
 ## Repository layout
 
@@ -170,7 +170,7 @@ scripts/           Build, fixed-call, cold-start and summarization entry points
 core/, trie*, ...  Local geth dependencies needed by execution and state replay
 ```
 
-The priority profiles and precompiled catalogs are frozen development artifacts,
+The priority profiles and supplied catalogs are fixed development inputs,
 not evidence of performance on unseen contracts. Reproducing this configuration
 uses those supplied priors. Claiming held-out generalization requires independent
 training inputs and an independently selected evaluation workload.
@@ -184,13 +184,14 @@ bin/template-miner -artifact template_miner/testdata/arithmetic-0824.json \
 
 Large chain/state databases, compiled plugins, run outputs, comparison clients,
 and figure-generation pipelines are not distributed in this source directory.
-After a run has exited, its `compiled/` directory can be deleted to reclaim space;
-keep raw observations, manifests and validation records.
+Successful runs remove their temporary compiled plugins by default. With
+`--keep-details`, those plugins remain under `details/` and can be deleted after
+the run exits to reclaim space.
 
 ## License and provenance
 
-See [NOTICE](NOTICE), [COPYING](COPYING), and
-[COPYING.LESSER](COPYING.LESSER). Upstream copyright and license notices remain in
+See [NOTICE](../NOTICE), [COPYING](../COPYING), and
+[COPYING.LESSER](../COPYING.LESSER). Upstream copyright and license notices remain in
 the source. The extracted geth dependencies come from go-ethereum v1.16.5.
 `docs/source-provenance.json` records hashes of the verified Full source inputs
 before packaging edits; `MANIFEST.sha256` identifies the released source files.

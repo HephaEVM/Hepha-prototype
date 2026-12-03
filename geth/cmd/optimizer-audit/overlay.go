@@ -77,7 +77,21 @@ func (d *overlayDB) Delete(k []byte) error {
 	d.deleted[string(k)] = true
 	return d.Database.Delete(k)
 }
-func (d *overlayDB) Close() error                       { _ = d.Database.Close(); return d.disk.Close() }
+func (d *overlayDB) Close() error { _ = d.Database.Close(); return d.disk.Close() }
+
+// Discard replay-generated writes before restarting from the immutable anchor.
+// Call only before workers exist, after verifying the initial write layer was
+// empty, and only when no captured fixed-call snapshots refer to later roots.
+// The preloaded immutable disk read cache is deliberately retained.
+func (d *overlayDB) discardPreloadWrites() int {
+	d.mu.Lock()
+	defer d.mu.Unlock()
+	n := d.Database.Len()
+	_ = d.Database.Close()
+	d.Database = memorydb.New()
+	d.deleted = make(map[string]bool)
+	return n
+}
 func (d *overlayDB) NewBatch() ethdb.Batch              { return &overlayBatch{db: d} }
 func (d *overlayDB) NewBatchWithSize(_ int) ethdb.Batch { return d.NewBatch() }
 func (d *overlayDB) DeleteRange(start, end []byte) error {

@@ -9,6 +9,7 @@
 #include <unordered_map>
 #include <cstring>
 #include <sstream>
+#include "witness_decode.hpp"
 using json=nlohmann::json;
 using namespace evmc;
 using namespace evmone::state;
@@ -19,7 +20,7 @@ extern "C" void icde_cache_execute(void*,evmc_vm*,void*,const evmc_host_interfac
 extern "C" void icde_regions_diagnostic(void*,int);
 extern "C" void icde_regions_counters(void*,uint64_t*);
 extern "C" void icde_regions_families(void*,uint64_t*);
-static bytes decode(std::string s) {if(s.starts_with("0x"))s.erase(0,2);if(s.size()%2)s="0"+s;bytes b;for(size_t i=0;i<s.size();i+=2)b.push_back(static_cast<uint8_t>(std::stoul(s.substr(i,2),nullptr,16)));return b;}
+static bytes decode(const std::string& s) {return hepha::witness::decode(s);}
 template<typename T> static T word(const std::string& s){T x{};auto b=decode(s);if(b.size()>sizeof(x))throw std::runtime_error("oversized word");std::memcpy(reinterpret_cast<uint8_t*>(&x)+sizeof(x)-b.size(),b.data(),b.size());return x;}
 static intx::uint256 number(const std::string& s){return intx::be::load<intx::uint256>(word<bytes32>(s));}
 static std::string hexbytes(bytes_view b){return evmc::hex(b);}

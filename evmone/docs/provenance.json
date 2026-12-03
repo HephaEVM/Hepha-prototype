@@ -4,7 +4,12 @@
   "dependencies": {
     "intx": "0.15.0",
     "json": "3.11.3",
-    "blst": "0.3.17"
+    "blst": "0.3.17",
+    "secp256k1": "0.8.0"
   },
-  "scope": "Portable Full semantic-region backend and progressive cold binding. Platform-specific historical LD_PRELOAD/layout experiments are not included. Raw timing is freshly measured; historical plotted values are not bundled."
+  "scope": "Portable Full backend with constant/conditional branches, fixed-memory guards, bounded shift/square loops, adaptive cold-entry retirement, guarded direct/compact dispatch, indexed recipes and optional historical preferred paths. Optional independent first-use analysis and EVM word-hash reuse have matched Vanilla controls. Both arms use the same libsecp256k1 backend. Linux executable-page remapping is not included. Measurements must be regenerated for this build.",
+  "secp256k1Commit": "6e2c8bc4ecdc6e71dbe7a368f360d8d453ce435d",
+  "localVendorChanges": {
+    "vendor/evmone/lib/evmone/instructions.hpp": "Routes the EVM KECCAK256 opcode through an optional exact-input digest helper. Existing gas and memory checks unchanged. Helper defaults to ordinary Keccak; unrelated host/precompile hashes remain upstream."
+  }
 }

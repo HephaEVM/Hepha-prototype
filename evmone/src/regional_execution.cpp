@@ -9,6 +9,7 @@
 #include "vm.hpp"
 #include <memory>
 #include "regions.hpp"
+#include "cold_dispatch.hpp"
 
 #ifdef NDEBUG
 #define release_inline gnu::always_inline, msvc::forceinline
@@ -163,6 +164,34 @@ template <Opcode Op>
 }
 
 
+#include "jump_pair.hpp"
+#include "condition_branch.hpp"
+
+// Tracers must continue to observe each original instruction.
+template <Opcode Op, bool TracingEnabled>
+[[release_inline]] inline Position invoke_or_fused(const CostTable& costs,
+    const uint256* bottom, Position pos, int64_t& gas, ExecutionState& state) noexcept
+{
+    if constexpr (TracingEnabled) return invoke<Op>(costs, bottom, pos, gas, state);
+    else return condition_branch<Op>(costs, bottom, pos, gas, state);
+}
+
+// Cold plans survive transaction boundaries. Stop retrying an entry after four
+// consecutive guard failures, as in the historical adaptive entry table. The
+// replacement is the original opcode; guards never weaken and gas is unchanged.
+inline void observe_cold_entry(const Plan& plan, size_t pc, bool committed) noexcept
+{
+    if (plan.dispatch_mode) {
+        if(cold_dispatch::observe(plan,pc,committed))const_cast<uint8_t*>(plan.patched->code().data())[pc]=plan.original[pc];
+        return;
+    }
+    if (!plan.adaptive || plan.observe || pc >= plan.rejected.size()) return;
+    auto& failures = plan.rejected[pc];
+    if (committed) { if (failures) failures = 0; }
+    else if (++failures >= 4)
+        const_cast<uint8_t*>(plan.patched->code().data())[pc] = plan.original[pc];
+}
+
 template <bool TracingEnabled>
 int64_t dispatch(const CostTable& cost_table, ExecutionState& state, int64_t gas,
     const uint8_t* code, const Plan& plan, Tracer* tracer = nullptr) noexcept
@@ -193,7 +222,7 @@ int64_t dispatch(const CostTable& cost_table, ExecutionState& state, int64_t gas
 #define ON_OPCODE(OPCODE)                                                                     \
     case OPCODE:                                                                              \
         ASM_COMMENT(OPCODE);                                                                  \
-        if (const auto next = invoke<OPCODE>(cost_table, stack_bottom, position, gas, state); \
+        if (const auto next = invoke_or_fused<OPCODE, TracingEnabled>(cost_table, stack_bottom, position, gas, state); \
             next.code_it == nullptr)                                                          \
         {                                                                                     \
             return gas;                                                                       \
@@ -225,6 +254,7 @@ int64_t dispatch(const CostTable& cost_table, ExecutionState& state, int64_t gas
             result=run_region(*region->next,plan,state,stack_bottom,position.stack_end,gas);
     } else result=run_region(*region,plan,state,stack_bottom,position.stack_end,gas);
     if(state.status!=EVMC_SUCCESS)return result.gas;
+    observe_cold_entry(plan,offset,result.pc!=nullptr);
     if(result.pc) { misses[slot]=0; }
     else { auto& n=misses[slot]; if(n<6)++n; cooldown[slot]=(1u<<n)-1; }
     if(result.pc){position={result.pc,result.end};gas=result.gas;if(result.original){op=plan.original[position.code_it-code];goto EXECUTE_ORIGINAL;}}
@@ -243,6 +273,7 @@ int64_t dispatch(const CostTable& cost_table, ExecutionState& state, int64_t gas
 }
 
 #if EVMONE_CGOTO_SUPPORTED
+template<bool DirectEntry>
 int64_t dispatch_cgoto(
     const CostTable& cost_table, ExecutionState& state, int64_t gas, const uint8_t* code, const Plan& plan) noexcept
 {
@@ -269,7 +300,7 @@ int64_t dispatch_cgoto(
 
 #define ON_OPCODE(OPCODE)                                                                 \
     TARGET_##OPCODE : ASM_COMMENT(OPCODE);                                                \
-    if (const auto next = invoke<OPCODE>(cost_table, stack_bottom, position, gas, state); \
+    if (const auto next = condition_branch<OPCODE>(cost_table, stack_bottom, position, gas, state); \
         next.code_it == nullptr)                                                          \
     {                                                                                     \
         return gas;                                                                       \
@@ -286,21 +317,34 @@ int64_t dispatch_cgoto(
 #undef ON_OPCODE
 
 TARGET_REGION: {
-
     const auto offset = static_cast<size_t>(position.code_it-code);
-    const Region* region = offset<plan.entries.size()?plan.entries[offset]:nullptr;
     const auto slot=offset&255;
     if(cooldown[slot]) { --cooldown[slot]; goto* cgoto_table[plan.original[offset]]; }
-    if(!region){state.status=EVMC_UNDEFINED_INSTRUCTION;return gas;}
-    // Native kernels retain their safety and commit checks. Avoid
-    // another wrapper on success; retain ordered fallback and diagnostics.
     RegionResult result{nullptr,position.stack_end,gas};
-    if(!plan.diagnostic && !plan.observe && region->kind==5) {
-        result=region->native(plan,state,stack_bottom,position.stack_end,gas);
-        if(state.status==EVMC_SUCCESS && !result.pc && region->next)
-            result=run_region(*region->next,plan,state,stack_bottom,position.stack_end,gas);
-    } else result=run_region(*region,plan,state,stack_bottom,position.stack_end,gas);
+    if constexpr (DirectEntry) {
+        Native first=cold_dispatch::lookup(plan,offset);
+        if(first&&!plan.diagnostic&&!plan.observe) {
+            result=first(plan,state,stack_bottom,position.stack_end,gas);
+            if(state.status==EVMC_SUCCESS&&!result.pc) {
+                const auto* region=plan.entries[offset];
+                if(region&&region->next)result=run_region(*region->next,plan,state,stack_bottom,position.stack_end,gas);
+            }
+        } else {
+            const auto* region=offset<plan.entries.size()?plan.entries[offset]:nullptr;
+            if(!region){state.status=EVMC_UNDEFINED_INSTRUCTION;return gas;}
+            result=run_region(*region,plan,state,stack_bottom,position.stack_end,gas);
+        }
+    } else {
+        const Region* region=offset<plan.entries.size()?plan.entries[offset]:nullptr;
+        if(!region){state.status=EVMC_UNDEFINED_INSTRUCTION;return gas;}
+        if(!plan.diagnostic&&!plan.observe&&region->kind==5) {
+            result=region->native(plan,state,stack_bottom,position.stack_end,gas);
+            if(state.status==EVMC_SUCCESS&&!result.pc&&region->next)
+                result=run_region(*region->next,plan,state,stack_bottom,position.stack_end,gas);
+        } else result=run_region(*region,plan,state,stack_bottom,position.stack_end,gas);
+    }
     if(state.status!=EVMC_SUCCESS)return result.gas;
+    observe_cold_entry(plan,offset,result.pc!=nullptr);
     if(result.pc) { misses[slot]=0; }
     else { auto& n=misses[slot]; if(n<6)++n; cooldown[slot]=(1u<<n)-1; }
     if(result.pc){position={result.pc,result.end};gas=result.gas;if(result.original){goto* cgoto_table[plan.original[position.code_it-code]];}}
@@ -342,7 +386,7 @@ evmc_result execute(VM& vm, const evmc_host_interface& host, evmc_host_context* 
     {
 #if EVMONE_CGOTO_SUPPORTED
         if (vm.cgoto)
-            gas = dispatch_cgoto(cost_table, state, gas, code_begin, plan);
+            gas = plan.dispatch_mode?dispatch_cgoto<true>(cost_table,state,gas,code_begin,plan):dispatch_cgoto<false>(cost_table,state,gas,code_begin,plan);
         else
 #endif
             gas = dispatch<false>(cost_table, state, gas, code_begin, plan);

@@ -26,6 +26,54 @@ func stackSpanDestination(c *Contract, d uint64) bool {
 	return c.isCode(d)
 }
 
+// A comparison consumed by a constant conditional branch need not write a
+// temporary 256-bit Boolean. On any failed precondition the original sequence
+// runs, preserving the exact gas/stack failure boundary.
+func stackSpanCondition(e *EVM, c *Contract, view []byte, pc, gas uint64, depth, inputs int, taken bool) (next, cost, instructions uint64, ok bool) {
+	push := pc + 1
+	if push >= uint64(len(view)) {
+		return
+	}
+	invert := view[push] == byte(ISZERO)
+	if invert {
+		push++
+	}
+	if push >= uint64(len(view)) {
+		return
+	}
+	op := OpCode(view[push])
+	if op != PUSH1 && op != PUSH2 {
+		return
+	}
+	width := uint64(op-PUSH1) + 1
+	branch := push + width + 1
+	if branch >= uint64(len(view)) || view[branch] != byte(JUMPI) || depth-inputs+2 > 1024 || e.abort.Load() {
+		return
+	}
+	cost, instructions = 16, 3
+	if invert {
+		cost += 3
+		instructions++
+		taken = !taken
+	}
+	if gas < cost {
+		return
+	}
+	dest := uint64(c.Code[push+1])
+	if width == 2 {
+		dest = dest<<8 | uint64(c.Code[push+2])
+	}
+	if taken && !stackSpanDestination(c, dest) {
+		return
+	}
+	next = branch + 1
+	if taken {
+		next = dest
+	}
+	ok = true
+	return
+}
+
 // executeStackSpan commits the valid prefix when it reaches an unsupported opcode,
 // an entry marker, or an exceptional precondition. On the latter the ordinary
 // interpreter resumes at the failing PC with every earlier charge intact.
@@ -160,10 +208,22 @@ loop:
 				x := &data[n-1]
 				if op == NOT {
 					x.Not(x)
-				} else if x.IsZero() {
-					x.SetOne()
 				} else {
-					x.Clear()
+					condition := x.IsZero()
+					if next, charge, count, ok := stackSpanCondition(e, c, view, pc, gas, n, 1, condition); ok {
+						data = data[:n-1]
+						gas -= charge
+						pc = next
+						if paperCountInstructions {
+							executed += count
+						}
+						continue
+					}
+					if condition {
+						x.SetOne()
+					} else {
+						x.Clear()
+					}
 				}
 				gas -= 3
 			case ADD, SUB, MUL, AND, OR, XOR, LT, GT, EQ, SHL, SHR:
@@ -188,20 +248,25 @@ loop:
 					y.Or(x, y)
 				case XOR:
 					y.Xor(x, y)
-				case LT:
-					if x.Lt(y) {
-						y.SetOne()
+				case LT, GT, EQ:
+					condition := false
+					if op == LT {
+						condition = x.Lt(y)
+					} else if op == GT {
+						condition = x.Gt(y)
 					} else {
-						y.Clear()
+						condition = x.Eq(y)
 					}
-				case GT:
-					if x.Gt(y) {
-						y.SetOne()
-					} else {
-						y.Clear()
+					if next, charge, count, ok := stackSpanCondition(e, c, view, pc, gas, n, 2, condition); ok {
+						data = data[:n-2]
+						gas -= charge
+						pc = next
+						if paperCountInstructions {
+							executed += count
+						}
+						continue
 					}
-				case EQ:
-					if x.Eq(y) {
+					if condition {
 						y.SetOne()
 					} else {
 						y.Clear()

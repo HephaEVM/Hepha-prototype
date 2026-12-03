@@ -4,6 +4,8 @@
 #include <algorithm>
 #include <cstring>
 
+extern "C" ethash_hash256 hepha_evm_word_hash(const uint8_t*, size_t) noexcept;
+
 namespace evmone::regional {
 constexpr uint64_t max_memory = 0x1fffffffe0;
 inline bool u64(const uint256& v) { return (v[1] | v[2] | v[3]) == 0; }

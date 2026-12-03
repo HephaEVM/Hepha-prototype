@@ -2,6 +2,7 @@
 #include <cstring>
 #include <algorithm>
 namespace evmone::regional {
+RegionResult run_cold_loop(const Region&,const Plan&,ExecutionState&,uint256*,uint256*,int64_t) noexcept;
 uint256 Clean::apply(uint256 v)const {
  if(kind==1)return v&arg;
  if(kind==2 && arg<31){const auto bit=static_cast<unsigned>(arg[0]*8+7);const auto mask=(uint256{1}<<bit)-1;return ((v>>bit)&1)?v|~mask:v&mask;}
@@ -59,9 +60,9 @@ static bool try_region(const Region& r,const Plan& p,ExecutionState& s,uint256* 
  if(p.diagnostic){++p.stats.commits;++p.stats.families[0];p.stats.instructions+=count;p.stats.bytes+=bytes_copied;}return true;
 }
 RegionResult run_region(const Region& r,const Plan& p,ExecutionState& s,uint256* bottom,uint256* end,int64_t gas) noexcept {
- if(r.kind==5){
+ if(r.kind==5 || r.kind==6){
   if(p.diagnostic)++p.stats.attempts;
-  if(!p.observe){auto result=r.native(p,s,bottom,end,gas);if(s.status!=EVMC_SUCCESS)return result;if(result.pc){if(p.diagnostic){++p.stats.commits;++p.stats.families[r.family];p.stats.instructions+=result.instructions;}return result;}}
+  if(!p.observe){auto result=r.kind==6?run_cold_loop(r,p,s,bottom,end,gas):r.native(p,s,bottom,end,gas);if(s.status!=EVMC_SUCCESS)return result;if(result.pc){if(p.diagnostic){++p.stats.commits;++p.stats.families[r.family];p.stats.instructions+=result.instructions;}return result;}}
  }else{
  const uint8_t* pc=nullptr;
  if(try_region(r,p,s,bottom,end,gas,pc))return {pc,end,gas};

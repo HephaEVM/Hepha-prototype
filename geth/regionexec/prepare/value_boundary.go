@@ -4,6 +4,13 @@ import "os"
 
 var valueCompileMode = os.Getenv("COLD_VALUE_COMPILER")
 
+// PendingBoundarySlots counts only admitted work, not future or unobserved code.
+func (m *Manager) PendingBoundarySlots() int {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	return len(m.queue)
+}
+
 // Exactly one admitted batch, bounded by takeBatch's policy. Called exclusively
 // at a block boundary; no compiler worker exists in this mode. No global Drain.
 func (m *Manager) AdvanceBoundary() bool {

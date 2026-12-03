@@ -4,8 +4,11 @@ import hashlib
 import json
 import os
 import subprocess
+import sys
 
 ROOT = Path(__file__).resolve().parents[1]
+sys.path.insert(0, str(ROOT.parent / "scripts"))
+from result_output import ResultOutput, finish_evmone
 GETH = ROOT.parent / "geth"
 VENDOR = ROOT / "vendor"
 

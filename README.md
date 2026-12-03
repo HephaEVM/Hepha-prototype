@@ -1,23 +1,39 @@
 # Hepha
 
-Hepha shortens EVM execution paths using verified semantic regions: **value
-passing**, **computation reuse**, and **check elimination**. Unavailable regions
-and unmet safety conditions fall back to the original interpreter.
+Hepha is an EVM runtime optimizer that accelerates smart contract execution
+through semantics-preserving path pruning. Its core mechanism, **semantic region
+fusion**, connects adjacent bytecode regions to enable direct value passing,
+computation reuse, and implied-check elimination. Runtime guards and precise
+fallback preserve EVM semantics and original gas accounting.
 
-| Directory | Implementation | Experiments |
+This repository provides implementations for **geth** and **evmone**. Start with
+the README for the implementation you want to use. The evmone entry handles
+setup and measurement with a single command:
+
+| Directory | Implementation | Workloads |
 | --- | --- | --- |
-| [`geth/`](geth/README.md) | Go backend, based on geth v1.16.5 | Warm fixed calls; cold fixed calls and stream |
-| [`evmone/`](evmone/README.md) | Native C++ backend, based on evmone v0.25.0 | Warm fixed calls; cold fixed calls and stream |
-
-Start with the README for the backend you want to run. Scripts produce measured
-JSON/CSV results and verify execution. The two backends share offline semantic analysis, but execute in
-their own language without Go callbacks in the native C++ timed path.
+| [geth/](geth/README.md) | Go, based on geth v1.16.5 | Fixed calls and cold-start transaction streams |
+| [evmone/](evmone/README.md) | C++, based on evmone v0.25.0 | Fixed calls and cold-start transaction streams |
 
 ## Dataset
 
-The compact Ethereum dataset is distributed separately in
+Download the dataset and its SHA-256 checksum from
 [Release v0.1.0](https://github.com/HephaEVM/Hepha-prototype/releases/tag/v0.1.0).
-Download the dataset archive and its SHA-256 checksum from that release. It covers
-**1,000 mainnet blocks (23,400,001-23,401,000), 226,031 transactions**, and the
-state needed to replay this range. Extract it outside the repository and pass
-its directory with `--data`. See [dataset instructions](geth/docs/DATA.md).
+It contains **1,000 Ethereum mainnet blocks (23,400,001–23,401,000)** with
+**226,031 transactions** and the state required for replay. Extract it outside
+the repository and pass its directory with `--data`.
+See [dataset instructions](geth/docs/DATA.md).
+
+## Results
+
+Each successful measurement run produces two files:
+
+- **`raw.jsonl`**: original measurements and validation records.
+- **`summary.json`**: Top20, Non-Top20, and overall latency reductions.
+
+Summaries are generated automatically. Use a new output directory for each run.
+Add `--keep-details` to retain diagnostic files. Failed runs retain their logs.
+
+## License
+
+See [LICENSE](LICENSE) and the license notices in each implementation directory.

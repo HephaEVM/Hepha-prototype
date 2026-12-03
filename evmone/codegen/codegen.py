@@ -75,7 +75,7 @@ class Emitter:
         for i,w in enumerate(r['Writes']):lines.append(f'const auto w{i}={source(w["Value"])};')
         lines.append('grow(s,size);')
         for i,w in enumerate(r['Writes']):lines.append(f'store(s,{w["Offset"]},w{i});')
-        lines.append(f'const auto result=intx::be::load<uint256>(ethash::keccak256(&s.memory[{r["Offset"]}],{r["Size"]}));')
+        lines.append(f'const auto result=intx::be::load<uint256>(hepha_evm_word_hash(&s.memory[{r["Offset"]}],{r["Size"]}));')
         for i,v in enumerate(r['Outputs']):lines.append(f'const auto o{i}={source(v)};')
         for i in range(len(r['Outputs'])):lines.append(f'in[{i}]=o{i};')
         lines += [f'return {{p.patched->code().data()+{r["Exit"]},in+{len(r["Outputs"])},gas-int64_t(total),{len(r["PCs"])}}};','}'];return '\n'.join(lines)
@@ -123,7 +123,7 @@ class Emitter:
         for i in range(len(parts)):body.append(f'if(auto result={name}_p{i}(p,s,bottom,end,gas);result.pc)return result;')
         return '\n'.join(parts+body+['return {};','}'])
 
-def generate(source,directory):
+def generate(source,directory,include_terminal_candidates=False,preferred_profile=None,leaf_jumps=False):
     from terminal_paths import loop_intervals, exit_only_in_loop
     root=json.loads(Path(source).read_text());jobs={};families=['arithmetic','muldiv','hash','region','branch','pipeline','effects']
     excluded=[]
@@ -133,6 +133,9 @@ def generate(source,directory):
             x=r.get('native',{});exits=[p['exit'] for p in x.get('paths',[])]
             if x.get('family')=='branch' and exit_only_in_loop(raw,r['entry'],exits,intervals):
                 excluded.append(dict(native_id=digest(x),entry=r['entry'],exits=exits,loop_intervals=intervals))
+                if include_terminal_candidates:
+                    r['cold_terminal_candidate']=True
+                    keep.append(r)
             else:keep.append(r)
         code['regions']=keep
         for r in code['regions']:
@@ -162,4 +165,73 @@ def generate(source,directory):
     registry += [f'{{"{k}",native_{k}}},' for k in keys]
     registry += ['{\"~\",nullptr},','};','size_t lo=0,hi=std::size(entries);while(lo<hi){auto mid=(lo+hi)/2;if(entries[mid].first<key)lo=mid+1;else hi=mid;}return lo<std::size(entries)&&entries[lo].first==key?entries[lo].second:nullptr;','}','}']
     path=directory/'registry.cpp';path.write_text('\n'.join(registry)+'\n');files.append(path)
-    print('generated',len(keys),'native regions;',len(files),'translation units',flush=True);return files
+    # Retained branch preferences affect only the fast attempt. The lowering
+    # rejects any fallback after a committed effect and preserves the generic
+    # routine for every other branch.
+    preferred=[];jump_files=[];jump_keys={};omitted_stores=0
+    if preferred_profile:
+        from preferred_leaf import specialize
+        profile=json.loads(Path(preferred_profile).read_text())
+        wanted=profile['entries']
+        for at in range(0,len(wanted),32):
+            emitter=Emitter();bodies=[];declarations=[];jump_bodies=[]
+            for key in list(wanted)[at:at+32]:
+                if key not in jobs:continue
+                body=emitter.kernel('native_'+key,jobs[key])
+                lowered=specialize('native_'+key,body,tuple(wanted[key]))
+                if lowered is None:continue
+                preferred.append(key)
+                declarations.append(Emitter.signature('native_'+key).removesuffix(' {')+';')
+                bodies.append(lowered)
+                if leaf_jumps and key in profile.get('successorJumps',{}):
+                    from leaf_jump import fuse
+                    pc,op=profile['successorJumps'][key]
+                    assert pc==wanted[key][0] and op in (0x56,0x57)
+                    fused=fuse(lowered,op)
+                    if fused is not None:
+                        source_body,removed=fused;omitted_stores+=removed
+                        jump_bodies.append(source_body.replace('RegionResult likely_'+key+'(', 'RegionResult jump_'+key+'(',1))
+                        jump_keys[key]=dict(pc=pc,opcode=op,delta=wanted[key][1],instructions=wanted[key][2])
+            if bodies:
+                path=directory/f'preferred_{at//32:04}.cpp'
+                path.write_text('\n'.join(['#include "native.hpp"','#include <evmone/instructions.hpp>',
+                    'namespace evmone::regional {',*declarations,*emitter.helpers.values(),*bodies,'}']))
+                files.append(path)
+            if jump_bodies:
+                path=directory/f'preferred_jump_{at//32:04}.cpp'
+                path.write_text('\n'.join(['#include "native.hpp"','#include <evmone/instructions.hpp>',
+                    'namespace evmone::regional {',*declarations,*emitter.helpers.values(),*jump_bodies,'}']))
+                jump_files.append(path)
+    lookup=['#include "regions.hpp"','namespace evmone::regional {']
+    lookup += [Emitter.signature('likely_'+k).removesuffix(' {')+';' for k in sorted(preferred)]
+    lookup += ['Native find_preferred(std::string_view key) {',
+        'static const std::pair<std::string_view,Native> entries[]={']
+    lookup += [f'{{"{k}",likely_{k}}},' for k in sorted(preferred)]
+    lookup += ['{"~",nullptr},','};','size_t lo=0,hi=std::size(entries);while(lo<hi){auto mid=(lo+hi)/2;if(entries[mid].first<key)lo=mid+1;else hi=mid;}return lo<std::size(entries)&&entries[lo].first==key?entries[lo].second:nullptr;','}','}']
+    path=directory/'preferred_registry.cpp';path.write_text('\n'.join(lookup)+'\n');files.append(path)
+    files+=jump_files
+    lookup=['#include "regions.hpp"','#include <algorithm>','namespace evmone::regional {']
+    for key in sorted(jump_keys):
+        lookup += [Emitter.signature(prefix+key).removesuffix(' {')+';' for prefix in ('native_','likely_','jump_')]
+    lookup += ['Native find_preferred_jump(Native original,const uint8_t* code,size_t size,const std::vector<bool>& available) {']
+    if jump_keys:
+        lookup += ['struct Need {uintptr_t key;Native fused;size_t pc;uint8_t op;};',
+                   'static const auto entries=[](){std::vector<Need> v={']
+        for key,need in sorted(jump_keys.items()):
+            for prefix in ('native_','likely_'):
+                lookup.append(f'{{reinterpret_cast<uintptr_t>({prefix+key}),jump_{key},{need["pc"]},{need["opcode"]}}},')
+        lookup += ['};std::sort(v.begin(),v.end(),[](const auto& a,const auto& b){return a.key<b.key;});return v;}();',
+            'const auto key=reinterpret_cast<uintptr_t>(original);auto it=std::lower_bound(entries.begin(),entries.end(),key,[](const auto& a,uintptr_t b){return a.key<b;});',
+            'for(;it!=entries.end()&&it->key==key;++it)if(it->pc<size&&it->pc<available.size()&&available[it->pc]&&code[it->pc]==it->op)return it->fused;']
+    lookup += ['return nullptr;','}','bool is_preferred_jump(Native fn) {']
+    if jump_keys:
+        lookup += ['static const auto entries=[](){std::vector<uintptr_t> v={'+','.join('reinterpret_cast<uintptr_t>(jump_'+k+')' for k in sorted(jump_keys))+'};std::sort(v.begin(),v.end());return v;}();',
+                   'return std::binary_search(entries.begin(),entries.end(),reinterpret_cast<uintptr_t>(fn));']
+    else:lookup += ['return false;']
+    lookup += ['}','}']
+    path=directory/'preferred_jump_registry.cpp';path.write_text('\n'.join(lookup)+'\n');files.append(path)
+    (directory/'preferred-jumps.json').write_text(json.dumps({'generated':len(jump_keys),'omittedTailStores':omitted_stores,'keys':jump_keys},indent=2)+'\n')
+    (directory/'preferred-leaves.json').write_text(json.dumps({'requested':len(wanted) if preferred_profile else 0,'generated':len(preferred),'keys':preferred},indent=2)+'\n')
+    from catalog import package
+    package(root,directory/'catalog',directory/'plans.json')
+    print('generated',len(keys),'native regions;',len(preferred),'preferred branches;',len(jump_keys),'fused successors;',len(files),'translation units',flush=True);return files

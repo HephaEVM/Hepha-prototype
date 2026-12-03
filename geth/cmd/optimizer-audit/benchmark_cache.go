@@ -68,6 +68,20 @@ func (c *benchmarkReadCache) Has(key []byte) (bool, error) {
 	return v, err
 }
 func (c *benchmarkReadCache) setStrict(strict bool) { c.mu.Lock(); c.strict = strict; c.mu.Unlock() }
+
+// Release the broad reconstruction read set before fixed-call warmup. Warmup
+// repopulates exactly the reads required by both arms; strict timing still
+// rejects every unprepared read. The immutable source and counters are unchanged.
+func (c *benchmarkReadCache) releaseReconstructionCache() {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	if c.strict {
+		panic("cannot release a cache during strict measurement")
+	}
+	c.values = make(map[string]benchmarkReadValue)
+	c.presence = make(map[string]benchmarkHasValue)
+}
+
 func (c *benchmarkReadCache) counts() (uint64, uint64) {
 	c.mu.Lock()
 	defer c.mu.Unlock()

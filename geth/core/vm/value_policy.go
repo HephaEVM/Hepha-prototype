@@ -152,7 +152,18 @@ type ValuePreparationStep struct {
 func (p *BackgroundPreparation) AdvanceValuePreparation() ValuePreparationStep {
 	var compile func() bool
 	if p.manager != nil {
-		compile = p.manager.AdvanceBoundary
+		minimum := tradeInt("COMPILER_MIN_BATCH", 1, 1, 32)
+		p.compilerBatchWait.advance(p.manager.PendingBoundarySlots(), p.budgetCredit+regionPreparationBudget() > 0)
+		compile = func() bool {
+			if !p.compilerBatchWait.ready(p.manager.PendingBoundarySlots(), minimum) {
+				return false
+			}
+			if p.manager.AdvanceBoundary() {
+				p.compilerBatchWait = boundaryBatchWait{}
+				return true
+			}
+			return false
+		}
 	}
 	return p.advanceValuePreparation(compile)
 }

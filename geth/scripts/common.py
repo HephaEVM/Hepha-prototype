@@ -7,9 +7,12 @@ import platform
 import shutil
 import signal
 import subprocess
+import sys
 import time
 
 ROOT = Path(__file__).resolve().parents[1]
+sys.path.insert(0, str(ROOT.parent / "scripts"))
+from result_output import ResultOutput, finish_geth
 ANCHOR = 23400001
 TAGS = "paper_evaluation,precompiled_regions,region_families"
 
@@ -53,6 +56,8 @@ def arguments(parser):
     parser.add_argument("--memory", default="32GiB", help="Go soft memory limit")
     parser.add_argument("--dry-run", action="store_true")
     parser.add_argument("--timeout-hours", type=float, default=12)
+    parser.add_argument("--keep-details", action="store_true",
+                        help="retain logs, compilation files and diagnostic records under details/")
 
 
 def command(data, out, mode, blocks):
@@ -63,7 +68,7 @@ def command(data, out, mode, blocks):
             "-out", str(out), "-arithmetic-templates", str(ROOT / "assets/arithmetic.json")]
 
 
-def run(cmd, env, out, data, dry_run=False, timeout_hours=12, **protocol):
+def run(cmd, env, out, data, dry_run=False, timeout_hours=12, quiet=False, **protocol):
     out = Path(out).resolve()
     out.mkdir(parents=True, exist_ok=False)
     cache = Path(env["DEMAND_DIR"])
@@ -79,7 +84,8 @@ def run(cmd, env, out, data, dry_run=False, timeout_hours=12, **protocol):
     if Path(cmd[0]).is_file():
         plan["binarySHA256"] = sha256(cmd[0])
     (out / "plan.json").write_text(json.dumps(plan, indent=2) + "\n")
-    print(json.dumps({"output": str(out), "command": cmd}), flush=True)
+    if not quiet:
+        print(json.dumps({"output": str(out), "command": cmd}), flush=True)
     if dry_run:
         return
     if not Path(cmd[0]).is_file():
@@ -113,4 +119,5 @@ def run(cmd, env, out, data, dry_run=False, timeout_hours=12, **protocol):
         (out / "exit.json").write_text(json.dumps(record, indent=2) + "\n")
     if child.returncode or reason:
         raise SystemExit(f"Run incomplete: {out / 'run.log'} ({reason or child.returncode})")
-    print(f"Completed in {record['seconds']:.1f}s: {out}", flush=True)
+    if not quiet:
+        print(f"Completed in {record['seconds']:.1f}s: {out}", flush=True)
